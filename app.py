@@ -47,7 +47,7 @@ st.markdown("""
 @st.cache_data(show_spinner=False)
 def run_full_pqc_pipeline(df_json: str, budget: float, max_lat: float, reg_m: float, ai_a: float, s: int):
     t0 = time.perf_counter()
-   df_in = pd.read_json(io.StringIO(df_json), orient="split")
+    df_in = pd.read_json(io.StringIO(df_json), orient="split")
     scored_df = compute_asset_risk_scores(df_in, reg_m, ai_a)
     sel_trad = solve_traditional_greedy(scored_df, budget, max_lat)
     sel_milp = solve_classical_milp(scored_df, budget, max_lat)
