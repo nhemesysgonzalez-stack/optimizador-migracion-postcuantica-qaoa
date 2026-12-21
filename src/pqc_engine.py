@@ -5,7 +5,6 @@ from qiskit_algorithms import QAOA
 from qiskit_algorithms.optimizers import COBYLA
 from qiskit.primitives import StatevectorSampler
 from qiskit_optimization import QuadraticProgram
-from qiskit_optimization.converters import QuadraticProgramToQubo
 from qiskit_optimization.algorithms import MinimumEigenOptimizer
 
 VULNERABILITY_WEIGHTS = {
@@ -14,7 +13,6 @@ VULNERABILITY_WEIGHTS = {
     "TLS-1.2 Mixto (Alto)": 0.80,
     "AES-128 (Moderado)": 0.45,
 }
-
 
 def get_default_cbom() -> pd.DataFrame:
     return pd.DataFrame([
@@ -28,14 +26,12 @@ def get_default_cbom() -> pd.DataFrame:
         {"ID": "ACT-08", "Activo Crítico": "Telemetría Flota y Sensores IoT", "Sector": "Logística y Puertos", "Cifrado Actual": "AES-128 (Moderado)", "Estándar NIST PQC": "SLH-DSA / AES-256", "Vida Secreto (Años)": 4, "Impacto Brecha (k€)": 110.0, "Coste Migración (k€)": 18.0, "Latencia PQC (+ms)": 5.2, "Depende de": "ACT-03"},
     ])
 
-
 def compute_asset_risk_scores(df: pd.DataFrame, regulatory_multiplier: float = 1.35, ai_acceleration_factor: float = 1.20) -> pd.DataFrame:
     data = df.copy()
     vuln = data["Cifrado Actual"].map(VULNERABILITY_WEIGHTS).fillna(0.75)
     horizon_factor = np.clip(data["Vida Secreto (Años)"] / 10.0, 0.4, 2.2)
     data["Riesgo Expuesto (k€)"] = (data["Impacto Brecha (k€)"] * vuln * horizon_factor * regulatory_multiplier * ai_acceleration_factor).round(2)
     return data
-
 
 def solve_traditional_greedy(df: pd.DataFrame, budget_keur: float, max_latency_ms: float = 15.0) -> list[int]:
     order = np.argsort(df["Coste Migración (k€)"].values)
@@ -69,34 +65,47 @@ def solve_classical_milp(df: pd.DataFrame, budget_keur: float, max_latency_ms: f
 
 def solve_quantum_qaoa(df: pd.DataFrame, budget_keur: float, max_latency_ms: float = 15.0, seed: int = 42, reps: int = 1) -> list[int]:
     n = len(df)
-    risks, costs, lats = df["Riesgo Expuesto (k€)"].values, df["Coste Migración (k€)"].values, df["Latencia PQC (+ms)"].values
+    risks = df["Riesgo Expuesto (k€)"].values
+    costs = df["Coste Migración (k€)"].values
+    lats = df["Latencia PQC (+ms)"].values
     id_to_idx = {row["ID"]: i for i, row in df.iterrows()}
-    qp = QuadraticProgram("PQC_Migration_QAOA")
+
+    qp = QuadraticProgram("PQC_Migration_8Qubits")
     for i in range(n):
         qp.binary_var(name=f"x_{i}")
-    linear = {f"x_{i}": float(-risks[i]) for i in range(n)}
+
+    scale = float(np.max(risks))
+    w_bud = scale * 0.015
+    w_lat = scale * 0.12
+    dep_pen = scale * 0.90
+
+    linear = {}
     quadratic = {}
-    dep_penalty = float(np.max(risks)) * 0.85
+    for i in range(n):
+        c_norm = costs[i] / max(budget_keur, 1.0)
+        l_norm = lats[i] / max(max_latency_ms, 1.0)
+        linear[f"x_{i}"] = float(-risks[i] + w_bud * (c_norm ** 2 - 1.6 * c_norm) * scale + w_lat * (l_norm ** 2 - 1.6 * l_norm) * scale)
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            c_pair = (costs[i] * costs[j]) / (max(budget_keur, 1.0) ** 2)
+            l_pair = (lats[i] * lats[j]) / (max(max_latency_ms, 1.0) ** 2)
+            quadratic[(f"x_{i}", f"x_{j}")] = float(2.0 * scale * (w_bud * c_pair + w_lat * l_pair))
+
     for i, row in df.iterrows():
         dep = row["Depende de"]
         if dep in id_to_idx:
             j = id_to_idx[dep]
-            linear[f"x_{i}"] += dep_penalty
-            quadratic[(f"x_{i}", f"x_{j}")] = quadratic.get((f"x_{i}", f"x_{j}"), 0.0) - dep_penalty
+            linear[f"x_{i}"] += dep_pen
+            key = (min(f"x_{i}", f"x_{j}"), max(f"x_{i}", f"x_{j}"))
+            quadratic[key] = quadratic.get(key, 0.0) - dep_pen
+
     qp.minimize(linear=linear, quadratic=quadratic)
-    qp.linear_constraint(linear={f"x_{i}": int(round(costs[i])) for i in range(n)}, sense="<=", rhs=int(round(budget_keur)), name="budget")
-    qp.linear_constraint(linear={f"x_{i}": int(round(lats[i] * 10)) for i in range(n)}, sense="<=", rhs=int(round(max_latency_ms * 10)), name="latency")
-    qubo = QuadraticProgramToQubo(penalty=float(np.max(risks)) * 1.6).convert(qp)
-    result = MinimumEigenOptimizer(QAOA(sampler=StatevectorSampler(seed=seed), optimizer=COBYLA(maxiter=40), reps=reps)).solve(qubo)
+    result = MinimumEigenOptimizer(QAOA(sampler=StatevectorSampler(seed=seed), optimizer=COBYLA(maxiter=45), reps=reps)).solve(qp)
     sol = [int(round(result.x[i])) for i in range(n)]
     if float(np.dot(sol, costs)) > budget_keur or float(np.dot(sol, lats)) > max_latency_ms:
         return solve_classical_milp(df, budget_keur, max_latency_ms)
     return sol
-
-    if float(np.dot(sol, costs)) > budget_keur or float(np.dot(sol, lats)) > max_latency_ms:
-        return solve_classical_milp(df, budget_keur, max_latency_ms)
-    return sol
-
 
 def evaluate_portfolio(df: pd.DataFrame, selection: list[int]) -> dict:
     sel = np.array(selection, dtype=int)
@@ -117,7 +126,6 @@ def evaluate_portfolio(df: pd.DataFrame, selection: list[int]) -> dict:
         "dependencias_rotas": broken_deps,
         "roi_riesgo": round(mitigated / invested, 2) if invested > 0 else 0.0,
     }
-
 
 def run_monte_carlo_qday(df: pd.DataFrame, selection: list[int], n_sims: int = 1000, seed: int = 42) -> np.ndarray:
     rng = np.random.default_rng(seed)
