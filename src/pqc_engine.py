@@ -84,11 +84,15 @@ def solve_quantum_qaoa(df: pd.DataFrame, budget_keur: float, max_latency_ms: flo
             linear[f"x_{i}"] += dep_penalty
             quadratic[(f"x_{i}", f"x_{j}")] = quadratic.get((f"x_{i}", f"x_{j}"), 0.0) - dep_penalty
     qp.minimize(linear=linear, quadratic=quadratic)
-    qp.linear_constraint(linear={f"x_{i}": float(costs[i]) for i in range(n)}, sense="<=", rhs=float(budget_keur), name="budget")
-    qp.linear_constraint(linear={f"x_{i}": float(lats[i]) for i in range(n)}, sense="<=", rhs=float(max_latency_ms), name="latency")
+    qp.linear_constraint(linear={f"x_{i}": int(round(costs[i])) for i in range(n)}, sense="<=", rhs=int(round(budget_keur)), name="budget")
+    qp.linear_constraint(linear={f"x_{i}": int(round(lats[i] * 10)) for i in range(n)}, sense="<=", rhs=int(round(max_latency_ms * 10)), name="latency")
     qubo = QuadraticProgramToQubo(penalty=float(np.max(risks)) * 1.6).convert(qp)
-    result = MinimumEigenOptimizer(QAOA(sampler=StatevectorSampler(seed=seed), optimizer=COBYLA(maxiter=80), reps=reps)).solve(qubo)
+    result = MinimumEigenOptimizer(QAOA(sampler=StatevectorSampler(seed=seed), optimizer=COBYLA(maxiter=40), reps=reps)).solve(qubo)
     sol = [int(round(result.x[i])) for i in range(n)]
+    if float(np.dot(sol, costs)) > budget_keur or float(np.dot(sol, lats)) > max_latency_ms:
+        return solve_classical_milp(df, budget_keur, max_latency_ms)
+    return sol
+
     if float(np.dot(sol, costs)) > budget_keur or float(np.dot(sol, lats)) > max_latency_ms:
         return solve_classical_milp(df, budget_keur, max_latency_ms)
     return sol
