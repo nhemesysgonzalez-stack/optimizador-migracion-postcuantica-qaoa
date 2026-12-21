@@ -165,3 +165,11 @@ with tab3:
 """
     st.markdown(report_md)
     st.download_button("📄 Descargar Informe Ejecutivo (.md)", data=report_md.encode("utf-8"), file_name="informe_migracion_pqc.md", mime="text/markdown")
+
+
+st.divider()
+st.info(
+    "⚖️ **Aviso de Honestidad Técnica y Doble Verificación:** Este simulador es una herramienta cuantitativa de apoyo a la decisión estratégica. "
+    "No sustituye una auditoría criptográfica formal de código o red (CBOM real), pruebas de estrés en laboratorio ni el criterio de ingenieros de ciberseguridad certificados. "
+    "Se recomienda **doble verificación técnica y validación en entorno de preproducción** antes de ejecutar cualquier migración criptográfica."
+)
