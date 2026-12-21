@@ -101,7 +101,7 @@ def solve_quantum_qaoa(df: pd.DataFrame, budget_keur: float, max_latency_ms: flo
             quadratic[key] = quadratic.get(key, 0.0) - dep_pen
 
     qp.minimize(linear=linear, quadratic=quadratic)
-    result = MinimumEigenOptimizer(QAOA(sampler=StatevectorSampler(seed=seed), optimizer=COBYLA(maxiter=20), reps=reps)).solve(qp)
+    result = MinimumEigenOptimizer(QAOA(sampler=StatevectorSampler(seed=seed), optimizer=COBYLA(maxiter=5), reps=reps)).solve(qp)
     sol = [int(round(result.x[i])) for i in range(n)]
     if float(np.dot(sol, costs)) > budget_keur or float(np.dot(sol, lats)) > max_latency_ms:
         return solve_classical_milp(df, budget_keur, max_latency_ms)
