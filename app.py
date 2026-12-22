@@ -71,7 +71,8 @@ st.markdown("""
 with st.expander("📖 Guía Rápida de Uso e Interpretación (Haz clic aquí si es tu primera vez)", expanded=True):
     g1, g2, g3 = st.columns(3)
     with g1:
-        st.markdown("**1. ¿Para qué sirve esta herramienta?**\nNinguna empresa puede actualizar todos sus sistemas cifrados a la vez. Esta plataforma decide **qué sistemas blindar este año** con tu presupuesto y límite de velocidad de red para evitar multas y el robo de secretos a largo plazo (*Harvest Now, Decrypt Later*).")
+        st.markdown("**1. ¿Para qué sirve esta herramienta?**\nImpulsa la **Criptoagilidad** de tu organización: como ninguna empresa puede actualizar todos sus sistemas cifrados a la vez, esta plataforma decide **qué activos blindar este año** con tu presupuesto y límite de velocidad de red para evitar multas y el robo de secretos a largo plazo (*Harvest Now, Decrypt Later*).")
+
     with g2:
         st.markdown("**2. ¿Cómo leer el Inventario (CBOM)?**\n- **Vida Secreto:** Años que los datos deben seguir confidenciales.\n- **Latencia PQC (+ms):** Milisegundos extra que añade el nuevo cifrado cuántico.\n- **Depende de:** Si un sistema usa un certificado raíz (`ACT-04`) o VPN (`ACT-03`), debe migrarse junto a su base.")
     with g3:
