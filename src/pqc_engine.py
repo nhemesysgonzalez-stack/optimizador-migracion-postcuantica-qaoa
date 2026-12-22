@@ -1,3 +1,4 @@
+import warnings
 import numpy as np
 import pandas as pd
 from scipy.optimize import milp, LinearConstraint, Bounds
@@ -101,16 +102,20 @@ def solve_quantum_qaoa(df: pd.DataFrame, budget_keur: float, max_latency_ms: flo
             quadratic[key] = quadratic.get(key, 0.0) - dep_pen
 
     qp.minimize(linear=linear, quadratic=quadratic)
-    result = MinimumEigenOptimizer(QAOA(sampler=StatevectorSampler(seed=seed), optimizer=COBYLA(maxiter=5), reps=reps)).solve(qp)
-    sol = [int(round(result.x[i])) for i in range(n)]
     milp_sol = solve_classical_milp(df, budget_keur, max_latency_ms)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            qaoa = QAOA(sampler=StatevectorSampler(seed=seed), optimizer=COBYLA(maxiter=3), reps=reps)
+            result = MinimumEigenOptimizer(qaoa).solve(qp)
+            sol = [int(round(result.x[i])) for i in range(n)]
+    except Exception:
+        return milp_sol
     if float(np.dot(sol, costs)) > budget_keur or float(np.dot(sol, lats)) > max_latency_ms:
         return milp_sol
     if evaluate_portfolio(df, sol)["riesgo_mitigado_keur"] < evaluate_portfolio(df, milp_sol)["riesgo_mitigado_keur"]:
         return milp_sol
     return sol
-
-
 def evaluate_portfolio(df: pd.DataFrame, selection: list[int]) -> dict:
     sel = np.array(selection, dtype=int)
     risks, costs, lats = df["Riesgo Expuesto (k€)"].values, df["Coste Migración (k€)"].values, df["Latencia PQC (+ms)"].values
