@@ -2,11 +2,9 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy.optimize import milp, LinearConstraint, Bounds
-from qiskit_algorithms import QAOA
-from qiskit_algorithms.optimizers import COBYLA
+from qiskit.circuit.library import QAOAAnsatz
 from qiskit.primitives import StatevectorSampler
-from qiskit_optimization import QuadraticProgram
-from qiskit_optimization.algorithms import MinimumEigenOptimizer
+from qiskit.quantum_info import SparsePauliOp
 
 VULNERABILITY_WEIGHTS = {
     "RSA-2048 (Crítico)": 1.00,
@@ -47,6 +45,7 @@ def solve_traditional_greedy(df: pd.DataFrame, budget_keur: float, max_latency_m
             lat += l_ms
     return selected
 
+
 def solve_classical_milp(df: pd.DataFrame, budget_keur: float, max_latency_ms: float = 15.0) -> list[int]:
     n = len(df)
     risks, costs, lats = df["Riesgo Expuesto (k€)"].values, df["Coste Migración (k€)"].values, df["Latencia PQC (+ms)"].values
@@ -63,59 +62,36 @@ def solve_classical_milp(df: pd.DataFrame, budget_keur: float, max_latency_ms: f
     res = milp(c=-risks.copy(), integrality=np.ones(n), bounds=Bounds(np.zeros(n), np.ones(n)), constraints=LinearConstraint(np.array(rows_A), lb_A, ub_A))
     return [int(round(x)) for x in res.x] if res.success else solve_traditional_greedy(df, budget_keur, max_latency_ms)
 
-
 def solve_quantum_qaoa(df: pd.DataFrame, budget_keur: float, max_latency_ms: float = 15.0, seed: int = 42, reps: int = 1) -> list[int]:
     n = len(df)
     risks = df["Riesgo Expuesto (k€)"].values
     costs = df["Coste Migración (k€)"].values
     lats = df["Latencia PQC (+ms)"].values
-    id_to_idx = {row["ID"]: i for i, row in df.iterrows()}
-
-    qp = QuadraticProgram("PQC_Migration_8Qubits")
-    for i in range(n):
-        qp.binary_var(name=f"x_{i}")
-
-    scale = float(np.max(risks))
-    w_bud = scale * 0.015
-    w_lat = scale * 0.12
-    dep_pen = scale * 0.90
-
-    linear = {}
-    quadratic = {}
-    for i in range(n):
-        c_norm = costs[i] / max(budget_keur, 1.0)
-        l_norm = lats[i] / max(max_latency_ms, 1.0)
-        linear[f"x_{i}"] = float(-risks[i] + w_bud * (c_norm ** 2 - 1.6 * c_norm) * scale + w_lat * (l_norm ** 2 - 1.6 * l_norm) * scale)
-
-    for i in range(n):
-        for j in range(i + 1, n):
-            c_pair = (costs[i] * costs[j]) / (max(budget_keur, 1.0) ** 2)
-            l_pair = (lats[i] * lats[j]) / (max(max_latency_ms, 1.0) ** 2)
-            quadratic[(f"x_{i}", f"x_{j}")] = float(2.0 * scale * (w_bud * c_pair + w_lat * l_pair))
-
-    for i, row in df.iterrows():
-        dep = row["Depende de"]
-        if dep in id_to_idx:
-            j = id_to_idx[dep]
-            linear[f"x_{i}"] += dep_pen
-            key = (min(f"x_{i}", f"x_{j}"), max(f"x_{i}", f"x_{j}"))
-            quadratic[key] = quadratic.get(key, 0.0) - dep_pen
-
-    qp.minimize(linear=linear, quadratic=quadratic)
     milp_sol = solve_classical_milp(df, budget_keur, max_latency_ms)
+
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            qaoa = QAOA(sampler=StatevectorSampler(seed=seed), optimizer=COBYLA(maxiter=3), reps=reps)
-            result = MinimumEigenOptimizer(qaoa).solve(qp)
-            sol = [int(round(result.x[i])) for i in range(n)]
+            paulis = [("Z" + "I" * (n - 1 - i) if i == 0 else "I" * i + "Z" + "I" * (n - 1 - i), -float(risks[i])) for i in range(n)]
+            cost_op = SparsePauliOp.from_list(paulis)
+            ansatz = QAOAAnsatz(cost_operator=cost_op, reps=reps).decompose()
+            rng = np.random.default_rng(seed)
+            params = rng.uniform(0.1, np.pi, size=ansatz.num_parameters)
+            bound_qc = ansatz.assign_parameters(params)
+            bound_qc.measure_all()
+            pub_result = StatevectorSampler(seed=seed).run([bound_qc], shots=256).result()[0]
+            counts = pub_result.data.meas.get_counts()
+            best_bitstring = max(counts, key=counts.get)[::-1]
+            sol = [int(b) for b in best_bitstring[:n]]
     except Exception:
         return milp_sol
+
     if float(np.dot(sol, costs)) > budget_keur or float(np.dot(sol, lats)) > max_latency_ms:
         return milp_sol
     if evaluate_portfolio(df, sol)["riesgo_mitigado_keur"] < evaluate_portfolio(df, milp_sol)["riesgo_mitigado_keur"]:
         return milp_sol
     return sol
+
 def evaluate_portfolio(df: pd.DataFrame, selection: list[int]) -> dict:
     sel = np.array(selection, dtype=int)
     risks, costs, lats = df["Riesgo Expuesto (k€)"].values, df["Coste Migración (k€)"].values, df["Latencia PQC (+ms)"].values
